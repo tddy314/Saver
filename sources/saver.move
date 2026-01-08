@@ -14,6 +14,7 @@ use one::tx_context::{Self, TxContext};
 use one::url::Url;
 use one::transfer::freeze_object;
 use one::clock;
+use std::type_name::{Self, TypeName};
 use std::u128::min;
 
 const BPS: u128 = 10000;
@@ -27,9 +28,9 @@ public struct Config has key {
     id: UID,
     admin: address,
     pendingAdmin: address,
-    protocolFee: u128,
-    protocolFeeReceiver: address,
-    minimumCollateralization: u128
+    // protocolFee: u128,
+    // protocolFeeReceiver: address,
+    // minimumCollateralization: u128
 }
 
 
@@ -52,6 +53,22 @@ public struct KeeperCap has key {
 public struct Vault<phantom T> has key { //NOTE T: Yield Token 
     id: UID,
     reserve: Balance<T>,
+    // decimals: u8,
+    // maximumLoss: u128,
+    // maximumExpectedValue: u128,
+    // creditUnlockRate: u128,
+    // activeBalance: u128,
+    // harvestableBalance: u128,
+    // totalShares: u128, 
+    // expectedValue: u128,
+    // pendingCredit: u128,
+    // distributedCredit: u128,
+    // lastDistribution: u64,
+    // accruedWeight: u128,
+    // enabled: bool
+}
+
+public struct YieldTokenConfig has store {
     decimals: u8,
     maximumLoss: u128,
     maximumExpectedValue: u128,
@@ -67,28 +84,36 @@ public struct Vault<phantom T> has key { //NOTE T: Yield Token
     enabled: bool
 }
 
-public struct UserInfo<phantom T, phantom S> has key { //NOTE T: Yield Token, S: Debt Token
-    id: UID,
-    debt: u128,
-    profit: u128,
-    owner: address,
+public struct UserDepositInfo has store {
     lastAccrueWeight: u128,
     sharesBalance: u128,
     mintAllowance: u128,
     withdrawAllowance: Table<address, u128>
 }
 
+public struct UserInfo<phantom S> has key { //NOTE T: Yield Token, S: Debt Token
+    id: UID,
+    debt: u128,
+    profit: u128,
+    owner: address,
+    depositedToken: Table<TypeName, UserDepositInfo>
+    // lastAccrueWeight: u128,
+    // sharesBalance: u128,
+    // mintAllowance: u128,
+    // withdrawAllowance: Table<address, u128>,
+}
+
 public struct Minter<phantom S> has key { //NOTE S: Share token
     id: UID,
     treasury: TreasuryCap<S>,
-    limiter: Limiter
+    limiter: Limiter,
+    ytc: Table<TypeName, YieldTokenConfig>,
+    protocolFee: u128,
+    protocolFeeReceiver: address,
+    minimumCollateralization: u128
 }
 
 
-// This object is use to limit users which debt token is allowed to mint from their deposited yield token
-public struct YieldTokenToMint<phantom T, phantom S> has key {//NOTE T: Yield Token, S: Debt Token
-    id: UID,
-}
 
 
 fun init(ctx: &mut TxContext) {
@@ -97,22 +122,12 @@ fun init(ctx: &mut TxContext) {
         id: object::new(ctx),
         admin: sender,
         pendingAdmin: sender,
-        protocolFee: 0,
-        protocolFeeReceiver: sender,
-        minimumCollateralization: 0
     };
     transfer::share_object(config);
 }
 
-entry fun create_yt_mint<T, S>(config: &Config, ctx: &mut TxContext) {
-    assert!(config.admin == ctx.sender(), unAuthorize());
-    let new_ytm = YieldTokenToMint<T, S> {
-        id: object::new(ctx),
-    };
-    transfer::share_object(new_ytm);
-}
 
-entry fun take_mint_cap<S>(
+entry fun create_new_system_token_vault<S>(
     treasury_cap: TreasuryCap<S>, 
     config: &Config,
     maximum: u128,
@@ -120,14 +135,21 @@ entry fun take_mint_cap<S>(
     duration: u128,
     limiterConfig: &LimiterConfig,
     clock: &Clock,
+    protocolFee: u128,
+    protocolFeeReceiver: address,
+    minimumCollateralization: u128,
     ctx: &mut TxContext
 ) {
     assert!(ctx.sender() == config.admin, unAuthorize());
     let new_minter = Minter<S> {
         id: object::new(ctx),
         treasury: treasury_cap,
-        limiter: limiter::create_linear_grow_limiter(maximum, duration, minLimit, limiterConfig, clock, ctx)
-    };
+        limiter: limiter::create_linear_grow_limiter(maximum, duration, minLimit, limiterConfig, clock, ctx),
+        ytc: table::new<TypeName, YieldTokenConfig>(ctx),
+        protocolFee,
+        protocolFeeReceiver,
+        minimumCollateralization
+    }; // TODO: add limiter cap
     transfer::share_object(new_minter);
 }
 
@@ -145,8 +167,9 @@ entry fun claim_admin_role(config: &mut Config, ctx: &TxContext) {
     config.admin = config.pendingAdmin;
 }
 
-entry fun change_config(
-    config: &mut Config, 
+entry fun change_minter_config<S>(
+    config: &Config,
+    minter: &mut Minter<S>, 
     mut new_protocol_fee: Option<u128>, 
     mut new_protocol_fee_receiver: Option<address>,
     mut new_minimum_collateralization: Option<u128>,
@@ -155,34 +178,48 @@ entry fun change_config(
     assert!(config.admin == ctx.sender(), unAuthorize());
     if (option::is_some(&new_protocol_fee)) {
         let nps = option::extract(&mut new_protocol_fee);
-        config.protocolFee = nps;
+        minter.protocolFee = nps;
     };
 
     if (option::is_some(&new_protocol_fee_receiver)) {
         let npfr = option::extract(&mut new_protocol_fee_receiver);
-        config.protocolFeeReceiver = npfr;
+        minter.protocolFeeReceiver = npfr;
     };
 
     if(option::is_some(&new_minimum_collateralization)) {
         let nmc = option::extract(&mut new_minimum_collateralization);
-        config.minimumCollateralization = nmc;
+        minter.minimumCollateralization = nmc;
     }
 }
 
-entry fun create_vault<T>(
+entry fun init_vault_reserve<T>(
+    config: &Config,
+    ctx: &mut TxContext
+) {
+    assert!(ctx.sender() == config.admin, unAuthorize());
+        let vault = Vault<T> {
+        id: object::new(ctx),
+        reserve: balance::zero<T>(),
+    };
+    transfer::share_object(vault);
+}
+
+entry fun create_vault<T, S>( // accept a new token to be used to mint S
     config: &Config,
     clock: &Clock,
+    minter: &mut Minter<S>,
     decimals: u8,
     maximumLoss: u128,
     maximumExpectedValue: u128,
     creditUnlockRate: u128,
     ctx: &mut TxContext
 ) {
+    let tname = type_name::get<T>();
+    assert!(!table::contains(&minter.ytc, tname), 0);
     let sender = ctx.sender();
     assert!(sender == config.admin, unAuthorize());
-    let vault = Vault<T> {
-        id: object::new(ctx),
-        reserve: balance::zero<T>(),
+
+    let token_config = YieldTokenConfig {
         decimals: decimals,
         maximumLoss: maximumLoss,
         maximumExpectedValue: maximumExpectedValue,
@@ -197,19 +234,23 @@ entry fun create_vault<T>(
         accruedWeight: 0,
         enabled: true
     };
-    transfer::share_object(vault);
+    table::add(&mut minter.ytc, tname, token_config);
+    
 }
 
-entry fun change_vault<T>(
+entry fun change_vault<T, S>(
     config: &Config,
-    vault: &mut Vault<T>,
+    minter: &mut Minter<S>,
     mut decimals: Option<u8>,
     mut maximum_loss: Option<u128>, 
     mut maximum_expected_value: Option<u128>,
     mut credit_unlock_rate: Option<u128>,
     ctx: &TxContext 
 ) {
+    let tname = type_name::get<T>();
+    assert!(table::contains(&minter.ytc, tname), 0);
     assert!(config.admin == ctx.sender(), unAuthorize());
+    let vault = table::borrow_mut(&mut minter.ytc, tname);
     if(option::is_some(&decimals)) {
         let decm = option::extract(&mut decimals);
         vault.decimals = decm;
@@ -238,71 +279,91 @@ public fun take_adpter_cap(config: &Config, ctx: &mut TxContext): AdapterCap {
 }
 
 
-
 /// Users Function
-entry fun init_user_info<T, S>(_: &YieldTokenToMint<T, S>, ctx: &mut TxContext) {
-    let new_user = UserInfo<T, S> {
+entry fun init_user_info<S>(ctx: &mut TxContext) {
+    let new_user = UserInfo<S> {
         id: object::new(ctx),
         debt: 0,
         profit: 0,
         owner: ctx.sender(),
-        lastAccrueWeight:0,
+        depositedToken: table::new<TypeName, UserDepositInfo>(ctx)
+    };
+    transfer::transfer(new_user, ctx.sender());
+}
+ 
+entry fun init_user_new_token_info<T, S>( 
+    minter: &Minter<S>,
+    userInfo: &mut UserInfo<S>,
+    ctx: &mut TxContext
+) {
+    let tname = type_name::get<T>();
+    assert!(table::contains(&minter.ytc, tname), 0);
+    assert!(!table::contains(&userInfo.depositedToken, tname), 0);
+    let new_token_info = UserDepositInfo {
+        lastAccrueWeight: 0,
         sharesBalance: 0,
         mintAllowance: 0,
         withdrawAllowance: table::new<address, u128>(ctx)
     };
-    transfer::transfer(new_user, ctx.sender());
+    table::add(&mut userInfo.depositedToken, tname, new_token_info);
 }
-
+// TODO: Sửa thành khi deposit thêm mới thì mới add
+// khi rút hết thì remove khỏi table
 public fun deposit<T, S>(
     _: &AdapterCap, 
-    _: &YieldTokenToMint<T, S>,
     token: Coin<T>, 
     price: u128,
-    userInfo: &mut UserInfo<T, S>, 
+    userInfo: &mut UserInfo<S>, 
     vault: &mut Vault<T>,
+    minter: &mut Minter<S>,
     clock: &Clock,
 ) {
-    assert!(vault.enabled, freezeVault());
+    let tname = type_name::get<T>();
+    assert!(table::contains(&minter.ytc, tname), 0);
+    assert!(!table::contains(&userInfo.depositedToken, tname), 0);
+    let yt_info = table::borrow_mut(&mut minter.ytc, tname);
+    let user_yt_info = table::borrow_mut(&mut userInfo.depositedToken, tname);
+    assert!(yt_info.enabled, freezeVault());
     let amount = coin::value(&token) as u128;
-    let _ =i_deposit(amount, price, userInfo, vault, clock);
+    let _ = i_deposit(userInfo, amount, price, user_yt_info, yt_info, clock);
     let coin_balance = coin::into_balance(token);
     balance::join(&mut vault.reserve, coin_balance);   
 }
 
-public fun mint<T, S>(
-    userInfo: &mut UserInfo<T, S>, 
-    vault: &mut Vault<T>, 
-    amount: u128
-) {
-    assert!(amount > 0, notEnoughBalance());
+// public fun mint<T, S>(
+//     userInfo: &mut UserInfo<T, S>, 
+//     vault: &mut Vault<T>, 
+//     amount: u128
+// ) {
+//     assert!(amount > 0, notEnoughBalance());
 
-}
+// }
 
 
-/// Internal
+// /// Internal
 
-fun i_mint<T, S>(
-    userInfo: &mut UserInfo<T, S>,
-    vault: &mut Vault<T>,
-    minter: &mut Minter<S>,
-    clock: &Clock,
-    amount: u128
-) {
-    i_check_minting_limit(amount, minter, clock);
-}
+// fun i_mint<T, S>(
+//     userInfo: &mut UserInfo<T, S>,
+//     vault: &mut Vault<T>,
+//     minter: &mut Minter<S>,
+//     clock: &Clock,
+//     amount: u128
+// ) {
+//     i_check_minting_limit(amount, minter, clock);
+// }
 
-fun i_deposit<T, S>(
+fun i_deposit<S>(
+    user: &mut UserInfo<S>,
     amount: u128,
     price: u128,
-    userInfo: &mut UserInfo<T, S>,
-    vault: &mut Vault<T>,
+    userInfo: &mut UserDepositInfo,
+    vault: &mut YieldTokenConfig,
     clock: &Clock
 ): u128 {
     assert!(i_check_loss(price, vault.decimals, vault.activeBalance, vault.expectedValue, vault.maximumLoss));
     i_preemptively_harvest(vault, price);
     i_distribute_unlock_credit(vault, clock);
-    i_poke(userInfo, vault);
+    i_poke(user, userInfo, vault);
     let shares = i_issue_shares_for_amount(userInfo, vault, amount, price);
     i_sync(vault, amount, price, true);
     let maximum_expected_value = vault.maximumExpectedValue;
@@ -313,7 +374,7 @@ fun i_deposit<T, S>(
     shares
 }
 
-fun i_sync<T>(vault: &mut Vault<T>, amount: u128, price: u128, isAdd:bool) {
+fun i_sync(vault: &mut YieldTokenConfig, amount: u128, price: u128, isAdd:bool) {
     let value = i_convert_yt_to_ut(price, amount, vault.decimals);
     if(isAdd == true) {
         vault.activeBalance = vault.activeBalance + amount;
@@ -325,7 +386,7 @@ fun i_sync<T>(vault: &mut Vault<T>, amount: u128, price: u128, isAdd:bool) {
     };
 }
 
-fun i_poke<T, S>(userInfo: &mut UserInfo<T, S>, vault: &Vault<T>) {
+fun i_poke<S>(user: &mut UserInfo<S>, userInfo: &mut UserDepositInfo, vault: &YieldTokenConfig) {
     let current_accrue_weighted = vault.accruedWeight;
     let user_last_accrue = userInfo.lastAccrueWeight;
     if(current_accrue_weighted == user_last_accrue) {
@@ -334,13 +395,13 @@ fun i_poke<T, S>(userInfo: &mut UserInfo<T, S>, vault: &Vault<T>) {
     let user_balance = userInfo.sharesBalance;
     let unrealized_credit = (current_accrue_weighted - user_last_accrue) * user_balance / FIXED_POINT_SCALAR;
 
-    let debt_or_profit = min(userInfo.debt, unrealized_credit);
-    userInfo.debt = userInfo.debt - debt_or_profit; // need to minus debt first
-    userInfo.profit = userInfo.profit + unrealized_credit - debt_or_profit; // add the remaining credit into profit
+    let debt_or_profit = min(user.debt, unrealized_credit);
+    user.debt = user.debt - debt_or_profit; // need to minus debt first
+    user.profit = user.profit + unrealized_credit - debt_or_profit; // add the remaining credit into profit
     userInfo.lastAccrueWeight = current_accrue_weighted;
 }
 
-fun i_distribute_unlock_credit<T>(vault: &mut Vault<T>, clock: &Clock) {
+fun i_distribute_unlock_credit(vault: &mut YieldTokenConfig, clock: &Clock) {
     let unlock_credit = i_calculate_unlocked_credit(vault, clock);
     if(unlock_credit == 0) {
         return;
@@ -349,7 +410,7 @@ fun i_distribute_unlock_credit<T>(vault: &mut Vault<T>, clock: &Clock) {
     vault.distributedCredit = vault.distributedCredit + unlock_credit;
 }
 
-fun i_calculate_unlocked_credit<T>(vault: &Vault<T>, clock: &Clock): u128 {
+fun i_calculate_unlocked_credit(vault: &YieldTokenConfig, clock: &Clock): u128 {
     let pending_credit = vault.pendingCredit;
     if(pending_credit == 0) {
         return 0;
@@ -365,7 +426,7 @@ fun i_calculate_unlocked_credit<T>(vault: &Vault<T>, clock: &Clock): u128 {
 }
 
 
-fun i_preemptively_harvest<T>(vault: &mut Vault<T>, price: u128) {
+fun i_preemptively_harvest(vault: &mut YieldTokenConfig, price: u128) {
     let active_balance = vault.activeBalance;
     if(active_balance == 0) {
         return;
@@ -406,14 +467,14 @@ fun i_cal_loss(price: u128, decimals: u8, current_active: u128, expected_value: 
     0
 }
 
-fun i_issue_shares_for_amount<T, S>(userInfo: &mut UserInfo<T, S>, vault: &mut Vault<T>, amount: u128, price: u128): u128 {
+fun i_issue_shares_for_amount(userInfo: &mut UserDepositInfo, vault: &mut YieldTokenConfig, amount: u128, price: u128): u128 {
     let shares = i_convert_yt_to_sh(vault, amount, price);
     userInfo.sharesBalance = userInfo.sharesBalance + shares;
     vault.totalShares = vault.totalShares + shares;
     shares
 }
 
-fun i_convert_yt_to_sh<T>(vault: &Vault<T>, amount : u128, price: u128): u128 {
+fun i_convert_yt_to_sh(vault: &YieldTokenConfig, amount : u128, price: u128): u128 {
     if(vault.totalShares == 0) {
         return amount;
     };
@@ -429,7 +490,7 @@ fun i_convert_ut_to_yt(price: u128, amount: u128, decimals: u8): u128 {
     amount * 10u128.pow(decimals) / price
 }
 
-fun i_calculate_unrealized_active_balance<T>(vault: &Vault<T>, price: u128): u128 {
+fun i_calculate_unrealized_active_balance(vault: &YieldTokenConfig, price: u128): u128 {
     let active_balance = vault.activeBalance;
     if(active_balance == 0) {
         return 0;

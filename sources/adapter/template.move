@@ -1,6 +1,6 @@
 module saver::template_adapter;
 
-use saver::saver::{Self, AdapterCap, Config, UserInfo, Vault, YieldTokenToMint};
+use saver::saver::{Self, AdapterCap, Config, UserInfo, Vault, Minter};
 use saver::error::{Self, unAuthorize, notEnoughBalance, alreadyInitialize, freezeVault};
 use std::option::{Self, Option};
 use one::clock::{Clock, Self};
@@ -45,29 +45,45 @@ public fun create_underlying_token_object<U, T>(config: &AdapterConfig, ctx: &mu
 
 public fun deposit<T, S>(
     config: &AdapterConfig, 
-    _: &YieldTokenToMint<T, S>,
     token: Coin<T>,
-    userInfo: &mut UserInfo<T, S>, 
+    userInfo: &mut UserInfo<S>, 
     vault: &mut Vault<T>, 
+    minter: &mut Minter<S>,
     clock: &Clock
 ) {
     let price = get_price();
-    saver::deposit(&config.adapter_cap, _, token, price, userInfo, vault, clock);
+    saver::deposit(
+        &config.adapter_cap,
+        token,
+        price,
+        userInfo,
+        vault,
+        minter,
+        clock
+    );
 }
 
 public fun deposit_underlying<U, T, S>(
     ut: &UnderlyingToken<U, T>, 
-    _: &YieldTokenToMint<T, S>,
     config: &AdapterConfig, 
     token: Coin<U>, 
-    userInfo: &mut UserInfo<T, S>,
+    userInfo: &mut UserInfo<S>,
     vault: &mut Vault<T>,
+    minter: &mut Minter<S>,
     clock: &Clock
 ) {
     assert!(ut.enable == true, freezeVault());
     let yt_coin = wrap_ut_into_yt<U, T>(token);
     let price = get_price();
-    saver::deposit(&config.adapter_cap, _, yt_coin, price, userInfo, vault, clock);
+    saver::deposit(
+        &config.adapter_cap,
+        yt_coin,
+        price,
+        userInfo,
+        vault,
+        minter,
+        clock
+    );
 }
 
 // TODO: Implement get_price function to get price between yield token and underlying token
