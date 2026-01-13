@@ -23,7 +23,7 @@ public struct UnderlyingToken<phantom U, phantom T> has key {
 }
 
 public fun create_adapter_config(config: &Config, ctx: &mut TxContext) {
-    let new_adapter_cap = saver::take_adpter_cap(config, ctx);
+    let new_adapter_cap = saver::take_adapter_cap(config, ctx);
     let new_adapter_config = AdapterConfig {
         id: object::new(ctx),
         adapter_cap: new_adapter_cap,
@@ -49,7 +49,8 @@ public fun deposit<T, S>(
     userInfo: &mut UserInfo<S>, 
     vault: &mut Vault<T>, 
     minter: &mut Minter<S>,
-    clock: &Clock
+    clock: &Clock,
+    ctx: &mut TxContext
 ) {
     let price = get_price();
     saver::deposit(
@@ -59,7 +60,8 @@ public fun deposit<T, S>(
         userInfo,
         vault,
         minter,
-        clock
+        clock,
+        ctx
     );
 }
 
@@ -70,7 +72,8 @@ public fun deposit_underlying<U, T, S>(
     userInfo: &mut UserInfo<S>,
     vault: &mut Vault<T>,
     minter: &mut Minter<S>,
-    clock: &Clock
+    clock: &Clock,
+    ctx: &mut TxContext
 ) {
     assert!(ut.enable == true, freezeVault());
     let yt_coin = wrap_ut_into_yt<U, T>(token);
@@ -82,7 +85,8 @@ public fun deposit_underlying<U, T, S>(
         userInfo,
         vault,
         minter,
-        clock
+        clock,
+        ctx
     );
 }
 

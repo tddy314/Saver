@@ -1,4 +1,5 @@
 /// Module: saver
+/// //TODO: Refactor struct and variable name
 module saver::saver;
 
 use one::balance::{Self, Balance};
@@ -16,6 +17,8 @@ use one::transfer::freeze_object;
 use one::clock;
 use std::type_name::{Self, TypeName};
 use std::u128::min;
+use one::linked_table::{Self, LinkedTable};
+
 
 const BPS: u128 = 10000;
 const FIXED_POINT_SCALAR: u128 = 1000000000000000000;
@@ -96,7 +99,7 @@ public struct UserInfo<phantom S> has key { //NOTE T: Yield Token, S: Debt Token
     debt: u128,
     profit: u128,
     owner: address,
-    depositedToken: Table<TypeName, UserDepositInfo>
+    depositedToken: LinkedTable<TypeName, UserDepositInfo>,
     // lastAccrueWeight: u128,
     // sharesBalance: u128,
     // mintAllowance: u128,
@@ -269,7 +272,7 @@ entry fun change_vault<T, S>(
     }
 }
 
-public fun take_adpter_cap(config: &Config, ctx: &mut TxContext): AdapterCap {
+public fun take_adapter_cap(config: &Config, ctx: &mut TxContext): AdapterCap {
     let sender = ctx.sender();
     assert!(config.admin == sender, unAuthorize());
     let new_adapter_cap = AdapterCap {
@@ -286,27 +289,13 @@ entry fun init_user_info<S>(ctx: &mut TxContext) {
         debt: 0,
         profit: 0,
         owner: ctx.sender(),
-        depositedToken: table::new<TypeName, UserDepositInfo>(ctx)
+        depositedToken: linked_table::new<TypeName, UserDepositInfo>(ctx),
+     
     };
     transfer::transfer(new_user, ctx.sender());
 }
  
-entry fun init_user_new_token_info<T, S>( 
-    minter: &Minter<S>,
-    userInfo: &mut UserInfo<S>,
-    ctx: &mut TxContext
-) {
-    let tname = type_name::get<T>();
-    assert!(table::contains(&minter.ytc, tname), 0);
-    assert!(!table::contains(&userInfo.depositedToken, tname), 0);
-    let new_token_info = UserDepositInfo {
-        lastAccrueWeight: 0,
-        sharesBalance: 0,
-        mintAllowance: 0,
-        withdrawAllowance: table::new<address, u128>(ctx)
-    };
-    table::add(&mut userInfo.depositedToken, tname, new_token_info);
-}
+
 // TODO: Sửa thành khi deposit thêm mới thì mới add
 // khi rút hết thì remove khỏi table
 public fun deposit<T, S>(
@@ -317,43 +306,53 @@ public fun deposit<T, S>(
     vault: &mut Vault<T>,
     minter: &mut Minter<S>,
     clock: &Clock,
+    ctx: &mut TxContext
 ) {
     let tname = type_name::get<T>();
     assert!(table::contains(&minter.ytc, tname), 0);
-    assert!(!table::contains(&userInfo.depositedToken, tname), 0);
+    if(!linked_table::contains(&userInfo.depositedToken, tname)) {
+        i_init_user_new_token_info<T, S>(minter, userInfo, ctx);
+    };
     let yt_info = table::borrow_mut(&mut minter.ytc, tname);
-    let user_yt_info = table::borrow_mut(&mut userInfo.depositedToken, tname);
+    let user_yt_info = linked_table::borrow_mut(&mut userInfo.depositedToken, tname);
     assert!(yt_info.enabled, freezeVault());
     let amount = coin::value(&token) as u128;
-    let _ = i_deposit(userInfo, amount, price, user_yt_info, yt_info, clock);
+    let _ = i_deposit(&mut userInfo.debt, &mut userInfo.profit, amount, price, user_yt_info, yt_info, clock);
     let coin_balance = coin::into_balance(token);
     balance::join(&mut vault.reserve, coin_balance);   
 }
 
-// public fun mint<T, S>(
-//     userInfo: &mut UserInfo<T, S>, 
-//     vault: &mut Vault<T>, 
-//     amount: u128
-// ) {
-//     assert!(amount > 0, notEnoughBalance());
-
-// }
+public fun mint<S>(
+    _: &AdapterCap,
+    userInfo: &mut UserInfo<S>,
+    minter: &mut Minter<S>,
+    clock: &Clock,
+    amount: u128,
+    price: u128,
+    recipient: address
+) {
+    assert!(amount > 0, notEnoughBalance());
+    
+}
 
 
 // /// Internal
 
-// fun i_mint<T, S>(
-//     userInfo: &mut UserInfo<T, S>,
-//     vault: &mut Vault<T>,
-//     minter: &mut Minter<S>,
-//     clock: &Clock,
-//     amount: u128
-// ) {
-//     i_check_minting_limit(amount, minter, clock);
-// }
+fun i_mint<S>(
+    userInfo: &mut UserInfo<S>,
+    minter: &mut Minter<S>,
+    clock: &Clock,
+    amount: u128,
+    price: u128,
+    recipient: address
+) {
+    i_check_minting_limit(amount, &minter.limiter, clock);
 
-fun i_deposit<S>(
-    user: &mut UserInfo<S>,
+}
+
+fun i_deposit(
+    userDebt: &mut u128,
+    userProfit: &mut u128,
     amount: u128,
     price: u128,
     userInfo: &mut UserDepositInfo,
@@ -362,8 +361,8 @@ fun i_deposit<S>(
 ): u128 {
     assert!(i_check_loss(price, vault.decimals, vault.activeBalance, vault.expectedValue, vault.maximumLoss));
     i_preemptively_harvest(vault, price);
-    i_distribute_unlock_credit(vault, clock);
-    i_poke(user, userInfo, vault);
+    i_distribute_unlock_credit(vault, clock); // NOTE: Is it essential to distrubute all credit to all other deposited token of user
+    i_poke(userDebt, userProfit, userInfo, vault);
     let shares = i_issue_shares_for_amount(userInfo, vault, amount, price);
     i_sync(vault, amount, price, true);
     let maximum_expected_value = vault.maximumExpectedValue;
@@ -386,7 +385,7 @@ fun i_sync(vault: &mut YieldTokenConfig, amount: u128, price: u128, isAdd:bool) 
     };
 }
 
-fun i_poke<S>(user: &mut UserInfo<S>, userInfo: &mut UserDepositInfo, vault: &YieldTokenConfig) {
+fun i_poke(userDebt: &mut u128, userProfit: &mut u128, userInfo: &mut UserDepositInfo, vault: &YieldTokenConfig) {
     let current_accrue_weighted = vault.accruedWeight;
     let user_last_accrue = userInfo.lastAccrueWeight;
     if(current_accrue_weighted == user_last_accrue) {
@@ -395,9 +394,9 @@ fun i_poke<S>(user: &mut UserInfo<S>, userInfo: &mut UserDepositInfo, vault: &Yi
     let user_balance = userInfo.sharesBalance;
     let unrealized_credit = (current_accrue_weighted - user_last_accrue) * user_balance / FIXED_POINT_SCALAR;
 
-    let debt_or_profit = min(user.debt, unrealized_credit);
-    user.debt = user.debt - debt_or_profit; // need to minus debt first
-    user.profit = user.profit + unrealized_credit - debt_or_profit; // add the remaining credit into profit
+    let debt_or_profit = min(*userDebt, unrealized_credit);
+    *userDebt = *userDebt - debt_or_profit; // need to minus debt first
+    *userProfit = *userProfit + unrealized_credit - debt_or_profit; // add the remaining credit into profit
     userInfo.lastAccrueWeight = current_accrue_weighted;
 }
 
@@ -452,8 +451,8 @@ fun i_check_loss(price: u128, decimals: u8, current: u128, expected: u128, maxlo
     true
 }
 
-fun i_check_minting_limit<S>(amount: u128, minter: &Minter<S>, clock: &Clock) {
-    let limit = limiter::get(&minter.limiter, clock);
+fun i_check_minting_limit(amount: u128, limiter: &Limiter, clock: &Clock) {
+    let limit = limiter::get(limiter, clock);
     if(amount > limit) {
         abort mintingLimitExceed();
     }
@@ -503,3 +502,51 @@ fun i_calculate_unrealized_active_balance(vault: &YieldTokenConfig, price: u128)
     let harvestable = i_convert_ut_to_yt(price, current_value - expected_value, vault.decimals);
     active_balance - harvestable
 }
+
+fun i_preemptively_harvest_desposited<S>(
+    minter: &mut Minter<S>, 
+    userInfo: &mut UserInfo<S>, 
+    price: u128
+) {
+    let user_token_list = &userInfo.depositedToken;
+    let mut key_opt = linked_table::front(user_token_list);
+    while(option::is_some(key_opt)) {
+        let key = *option::borrow(key_opt);
+        let value = linked_table::borrow(user_token_list, key);
+        //..
+        i_preemptively_harvest(table::borrow_mut(&mut minter.ytc, key), price);
+        key_opt = linked_table::next(user_token_list, key);
+    }
+}
+
+fun i_init_user_new_token_info<T, S>( 
+    minter: &Minter<S>,
+    userInfo: &mut UserInfo<S>,
+    ctx: &mut TxContext
+) {
+    let tname = type_name::get<T>();
+    assert!(table::contains(&minter.ytc, tname), 0);
+    assert!(!linked_table::contains(&userInfo.depositedToken, tname), 0);
+    let new_token_info = UserDepositInfo {
+        lastAccrueWeight: 0,
+        sharesBalance: 0,
+        mintAllowance: 0,
+        withdrawAllowance: table::new<address, u128>(ctx)
+    };
+    linked_table::push_back(&mut userInfo.depositedToken, tname, new_token_info);
+}
+
+fun i_remove_token_from_user_info<T, S>(
+    userInfo: &mut UserInfo<S>,
+) {
+    let tname = type_name::get<T>();
+    assert!(linked_table::contains(&userInfo.depositedToken, tname), 0);
+    let UserDepositInfo {
+        lastAccrueWeight,
+        sharesBalance,
+        mintAllowance,
+        withdrawAllowance
+    } = linked_table::remove(&mut userInfo.depositedToken, tname);
+    table::drop(withdrawAllowance);
+}
+//TODO: test deposit before implement the other feature

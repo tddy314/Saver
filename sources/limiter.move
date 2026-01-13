@@ -19,6 +19,10 @@ public struct Limiter has key, store {
     minLimit: u128
 }
 
+public struct LimiterAccessCap has key, store {
+    id: UID,
+}
+
 const COOLDOWN_TIME: u128 = 0; //TODO: Set a suitable cooldown time
 const FIXED_POINT_SCALAR: u128 = 1000000000000000000;
 
@@ -106,4 +110,12 @@ public fun get(limiter: &Limiter, clock: &Clock): u128 {
     let delta = (elapsed as u128) * limiter.rate / FIXED_POINT_SCALAR;
     let value = limiter.lastValue + delta;
     min(value, limiter.maximum)
+}
+
+public fun take_limiter_access_cap(config: &LimiterConfig, ctx: &mut TxContext): LimiterAccessCap {
+    assert!(config.admin == ctx.sender(), unAuthorize());
+    let new_cap = LimiterAccessCap {
+        id: object::new(ctx)
+    };
+    new_cap
 }
