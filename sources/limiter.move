@@ -23,7 +23,7 @@ public struct LimiterAccessCap has key, store {
     id: UID,
 }
 
-const COOLDOWN_TIME: u128 = 0; //TODO: Set a suitable cooldown time
+const COOLDOWN_TIME: u128 = 100000; //TODO: Set a suitable cooldown time
 const FIXED_POINT_SCALAR: u128 = 1000000000000000000;
 
 fun init(ctx: &mut TxContext) {
@@ -57,7 +57,7 @@ public fun create_linear_grow_limiter(
     new_limiter
 }
 
-entry fun configure(config: &LimiterConfig, limiter: &mut Limiter, maximum: u128, duration: u128, ctx: &TxContext) {
+public fun configure(config: &LimiterConfig, limiter: &mut Limiter, maximum: u128, duration: u128, ctx: &TxContext) {
     assert!(config.admin == ctx.sender(), unAuthorize());
     assert!(duration <= COOLDOWN_TIME, invalidDuration());
     assert!(maximum >= limiter.minLimit, invalidMaximum());
@@ -66,8 +66,8 @@ entry fun configure(config: &LimiterConfig, limiter: &mut Limiter, maximum: u128
     limiter.rate = maximum * FIXED_POINT_SCALAR / duration;
 }
 
-entry fun update(
-    //config: &LimiterConfig,
+public fun update(
+    _: &LimiterAccessCap,
     limiter: &mut Limiter,
     clock: &Clock
 ) {
@@ -75,29 +75,25 @@ entry fun update(
     limiter.lastUpdateTime = clock::timestamp_ms(clock);
 }
 
-entry fun decrease(
-    config: &LimiterConfig,
+public fun decrease(
+    _: &LimiterAccessCap,
     limiter: &mut Limiter,
     clock: &Clock,
     amount: u128,
-    ctx: &TxContext
 ) {
-    assert!(config.admin == ctx.sender(), unAuthorize());
     let value = get(limiter, clock);
-    limiter.lastValue = value - amount;
+    limiter.lastValue = value - (amount as u128);
     limiter.lastUpdateTime = clock::timestamp_ms(clock);
 }
 
-entry fun increase(
-    config: &LimiterConfig,
+public fun increase(
+    _: &LimiterAccessCap,
     limiter: &mut Limiter,
     clock: &Clock,
     amount: u128,
-    ctx: &TxContext
 ) {
-    assert!(config.admin == ctx.sender(), unAuthorize());
     let value = get(limiter, clock);
-    limiter.lastValue = value + amount;
+    limiter.lastValue = value + (amount as u128); 
     limiter.lastUpdateTime = clock::timestamp_ms(clock);
 
 }
