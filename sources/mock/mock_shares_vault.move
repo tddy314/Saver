@@ -24,8 +24,8 @@ public fun create_vault<U, T>(
         id: object::new(ctx),
         treasury,
         oct_balance: balance::zero<U>(),
-        total_supply: 0,
-        total_deposited: 0
+        total_supply: 1,
+        total_deposited: 1
     };
     transfer::share_object(new_vault);
 }
@@ -70,8 +70,12 @@ public fun donate<U, T>(
     balance::join(&mut vault.oct_balance, oct_balance);
 }
 
+/// For testing purpose
+/// We assume that underlying token and yield token has the same decimals which is 9
+/// price of 1 T in term of U 
 public fun price<U, T>(vault: &Vault<U, T>): u128 {
-    vault.total_deposited / vault.total_supply
+    if(vault.total_supply == 0) return 1;
+    vault.total_deposited * 10u128.pow(9) / vault.total_supply
 }
 
 #[test_only]

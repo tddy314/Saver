@@ -901,14 +901,14 @@ public fun yt_config_active_balance<T, S>(minter: &Minter<S>): u128 {
 }
 
 #[test_only]
-public fun yt_config_active_harvestable_balance<T, S>(minter: &Minter<S>): u128 {
+public fun yt_config_harvestable_balance<T, S>(minter: &Minter<S>): u128 {
     let tname = type_name::get<T>();
     let yt = table::borrow(&minter.ytc, tname);
     yt.harvestable_balance
 }
 
 #[test_only]
-public fun yt_config_active_total_shares<T, S>(minter: &Minter<S>): u128 {
+public fun yt_config_total_shares<T, S>(minter: &Minter<S>): u128 {
     let tname = type_name::get<T>();
     let yt = table::borrow(&minter.ytc, tname);
     yt.total_shares
@@ -949,3 +949,4 @@ public fun yt_config_active_accrued_weight<T, S>(minter: &Minter<S>): u128 {
     let yt = table::borrow(&minter.ytc, tname);
     yt.accrued_weight
 }
+
