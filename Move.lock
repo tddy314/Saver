@@ -30,6 +30,6 @@ flavor = "one"
 
 [env.testnet]
 chain-id = "1bd5c965"
-original-published-id = "0x6de991f31329878c5fac67e8aa76351fd748db42af03769cac50c3c52cfba6a1"
-latest-published-id = "0x6de991f31329878c5fac67e8aa76351fd748db42af03769cac50c3c52cfba6a1"
+original-published-id = "0x9200ce21e6ae74e2655adfeeb4d0170b5a1c5596f93408e4cf8e0a89dbff480e"
+latest-published-id = "0x9200ce21e6ae74e2655adfeeb4d0170b5a1c5596f93408e4cf8e0a89dbff480e"
 published-version = "1"
