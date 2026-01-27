@@ -26,6 +26,15 @@ fun init(witness: SROCT, ctx: &mut TxContext) {
     transfer::public_transfer(metadata, admin);
 }
 
+public fun mint_to(
+    treasury_cap: &mut TreasuryCap<SROCT>,
+    amount: u64,
+    recipient: address,
+    ctx: &mut TxContext
+) {
+    coin::mint_and_transfer(treasury_cap, amount, recipient, ctx);
+}
+
 #[test_only]
 public fun test_init(ctx: &mut TxContext) {
     let witness = SROCT{};

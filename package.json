@@ -1,0 +1,17 @@
+{
+  "devDependencies": {
+    "@mysten/sui": "^1.45.2",
+    "@types/chai": "^5.2.3",
+    "@types/mocha": "^10.0.10",
+    "chai": "^6.2.2",
+    "dotenv": "^17.2.3",
+    "jest": "^30.2.0",
+    "mocha": "^11.7.5",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.9.3",
+    "zod": "^4.2.1"
+  },
+  "dependencies": {
+    "@onelabs/sui": "^1.26.2"
+  }
+}

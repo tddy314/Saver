@@ -98,7 +98,9 @@ public fun deposit<U, S>(
     let coin_balance = coin::into_balance(token);
     balance::join(&mut vault.dt_balance, coin_balance);
 
-    // TODO: emit event;
+    let amount_dt = i_normalize_ut_to_dt(vault.total_buffer, vault.conversion_factor);
+    vault.accumulated_weight = vault.accumulated_weight + amount_dt * ONE / vault.total_unexchange;
+    vault.total_buffer = 0;
 }
 
 public fun poke<U, S>(

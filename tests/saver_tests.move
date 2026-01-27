@@ -1447,21 +1447,24 @@ fun test_mint_fail() { // overmint
 
     // 1. User 1 deposit 1000000000 YOCT 
     test_scenario::next_tx(&mut scenario, User1);
-    let amount_to_deposit = 1000000000;
+    let amount_to_deposit = 10000000;
     let coin_to_deposit = mint_coin<OCT>(amount_to_deposit, &mut scenario);
-    let coin_to_deposit = mock::deposit(&mut mock_share_vault, coin_to_deposit, test_scenario::ctx(&mut scenario));
-    mock_adapter::deposit(
+    //let coin_to_deposit = mock::deposit(&mut mock_share_vault, coin_to_deposit, test_scenario::ctx(&mut scenario));
+    mock_adapter::deposit_underlying(
+        &uts,
         &adapter_config,
         coin_to_deposit,
         &mut user1_saver_info,
         &mut saver_vault_reserve,
         &mut sroct_minter,
         &clock,
-        &mock_share_vault
+        &mut mock_share_vault,
+        test_scenario::ctx(&mut scenario)
     );
 
     // 4. User 1 mint sroct
     test_scenario::next_tx(&mut scenario, User1);
+   // print(&user1_saver_info);
     let amount_to_mint = amount_to_deposit * 60 / 100;
     mock_adapter::mint(
         &uts,
@@ -1475,6 +1478,7 @@ fun test_mint_fail() { // overmint
         test_scenario::ctx(&mut scenario)
     );
     test_scenario::next_tx(&mut scenario, User2);
+    print(&user1_saver_info);
     let coin_was_minted = test_scenario::take_from_address<Coin<SROCT>>(&scenario, User1);
     assert!(coin::value(&coin_was_minted) == amount_to_mint as u64, 0);
     assert!(saver::get_user_info_debt(&user1_saver_info) == amount_to_mint as u128, 0);
@@ -1600,6 +1604,100 @@ public fun test_redeem_pool() {
 
     // return user object
     test_scenario::return_to_address(User1, user_account);
+
+    test_scenario::end(scenario);
+    clock::destroy_for_testing(clock);
+}
+
+#[test]
+public fun test_flow() {
+    // init clock and scenario
+    let mut scenario = test_scenario::begin(Admin);
+    let mut clock = clock::create_for_testing(test_scenario::ctx(&mut scenario));
+    clock::set_for_testing(&mut clock, 1000);
+    prepare_state(&clock, &mut scenario);
+
+    // take all shared objects
+    let rd_config = test_scenario::take_shared<RdConfig>(&scenario);
+    let mut rd_vault = test_scenario::take_shared<RdVault<OCT, SROCT>>(&scenario);
+    let mut uts = test_scenario::take_shared<UnderlyingToken<OCT, YOCT, SROCT>>(&scenario);
+    let mut saver_vault_reserve = test_scenario::take_shared<SaverReserve<YOCT>>(&scenario);
+    let saver_config = test_scenario::take_shared<SaverConfig>(&scenario);
+    let limiter_config = test_scenario::take_shared<LimiterConfig>(&scenario);
+    let adapter_config = test_scenario::take_shared<AdapterConfig>(&scenario);
+    let mut mock_share_vault = test_scenario::take_shared<MockVault<OCT, YOCT>>(&scenario);
+    let mut sroct_minter = test_scenario::take_shared<SaverMinter<SROCT>>(&scenario);
+    let keeper_cap = test_scenario::take_from_address<saver::KeeperCap>(&scenario, Keeper);
+    let mut liquidation_limiter = test_scenario::take_shared<LiquidateLimiter<OCT, YOCT, SROCT>>(&scenario);
+
+    // init user info
+    init_saver_user_info<YOCT, SROCT>(&sroct_minter, &mut scenario, User1);
+    let mut user1_saver_info = test_scenario::take_from_address<SaverUserInfo<YOCT, SROCT>>(&scenario, User1);
+    // print(&b"User1 saver info: ");
+    // print(&user1_saver_info);
+
+    init_saver_user_info<YOCT, SROCT>(&sroct_minter, &mut scenario, User2);
+    let mut user2_saver_info = test_scenario::take_from_address<SaverUserInfo<YOCT, SROCT>>(&scenario, User2);
+    // print(&b"User2 saver info: ");
+    // print(&user2_saver_info);
+
+    // Setting case
+
+    // 1. User 1 deposit 1000000000 OCT 
+    test_scenario::next_tx(&mut scenario, User1);
+    let amount_to_deposit = 1000000000;
+    let coin_to_deposit = mint_coin<OCT>(amount_to_deposit, &mut scenario);
+    let coin_to_deposit = mock::deposit(&mut mock_share_vault, coin_to_deposit, test_scenario::ctx(&mut scenario));
+    mock_adapter::deposit(
+        &adapter_config,
+        coin_to_deposit,
+        &mut user1_saver_info,
+        &mut saver_vault_reserve,
+        &mut sroct_minter,
+        &clock,
+        &mock_share_vault
+    );
+    test_scenario::next_tx(&mut scenario, User1);
+    let user1_current_share = saver::get_user_info_shares_balance(&user1_saver_info);
+    print(&user1_current_share);
+
+    // mint
+    let amount_to_mint = 2000000;
+    mock_adapter::mint(
+        &uts,
+        &adapter_config,
+        &mut user1_saver_info,
+        &mut sroct_minter,
+        &clock,
+        amount_to_mint as u64,
+        User1,
+        &mock_share_vault,
+        test_scenario::ctx(&mut scenario)
+    );
+    test_scenario::next_tx(&mut scenario, User1);
+    let coin_was_minted = test_scenario::take_from_address<Coin<SROCT>>(&scenario, User1);
+    print(&coin::value(&coin_was_minted));
+    print(&saver::get_user_info_debt(&user1_saver_info));
+    coin::burn_for_testing(coin_was_minted);
+
+    // return all shared objects 
+    test_scenario::return_shared(saver_config);
+    test_scenario::return_shared(limiter_config);
+    test_scenario::return_shared(sroct_minter);
+    test_scenario::return_shared(adapter_config);
+    test_scenario::return_shared(mock_share_vault);
+    test_scenario::return_shared(saver_vault_reserve);
+    test_scenario::return_shared(uts);
+    test_scenario::return_shared(rd_vault);
+    test_scenario::return_shared(rd_config);
+    test_scenario::return_shared(liquidation_limiter);
+
+    // return to address
+    test_scenario::return_to_address(User1, user1_saver_info);
+    test_scenario::return_to_address(User2, user2_saver_info);
+    test_scenario::return_to_address(Keeper, keeper_cap);
+
+    test_scenario::next_tx(&mut scenario, Admin);
 
     test_scenario::end(scenario);
     clock::destroy_for_testing(clock);
