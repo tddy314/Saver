@@ -9,8 +9,8 @@ import { PublicKey } from "@onelabs/sui/cryptography";
 dotenv.config();
 const suiClient = new SuiClient({ url: "https://rpc-testnet.onelabs.cc:443" });
 
-const MY_ADDRESS = process.env.PUBLIC_KEY;
-const secret_key = process.env.PRIVATE_KEY;
+const MY_ADDRESS = process.env.PUBLIC_KEY!;
+const secret_key = process.env.PRIVATE_KEY!;
 const keypair = Ed25519Keypair.fromSecretKey(secret_key);
 
 console.log(keypair.getPublicKey().toSuiAddress());
@@ -593,8 +593,8 @@ async function main() {
     //await create_liquidate_limiter();
     //await create_rd_vault();
     //await init_user_info();
-    //await deposit();
-    await mint()
+    await deposit();
+    //await mint()
     //await burn();
     //await repay();
     //await init_rd_account();
